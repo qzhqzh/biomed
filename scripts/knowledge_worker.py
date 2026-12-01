@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from apps.curation.knowledge_processing import (
     DATABASE,
     LIBRARY,
+    PROGNOSTIC_PROFILE,
     STATE_ROOT,
     Queue,
     atomic_json,
@@ -25,6 +27,15 @@ from apps.curation.knowledge_processing import (
     pipeline_method,
     read,
     source_page,
+    verify_frozen_method,
+)
+from scripts.knowledge_delivery import (
+    CANDIDATES,
+    DeliveryUnavailable,
+    checkpoint,
+    complete_candidate_delivery,
+    failed_write_stage,
+    web_running,
 )
 
 GPU = "GPU-d2d06c4a-e881-8d70-a0d7-ed65b1010bf2"
@@ -59,7 +70,7 @@ def write_status(path, report):
 def configuration(root):
     path = Path(root) / "config.json"
     cfg = {**DEFAULTS, **(read(path) if path.exists() else {})}
-    if cfg.get("clinical_profile") not in (None, "target-clinical-focus-v1"):
+    if cfg.get("clinical_profile") not in (None, "target-clinical-focus-v1", PROGNOSTIC_PROFILE):
         raise ValueError("Invalid clinical profile")
     if type(cfg.get("minimum_source_priority", 0)) is not int or not 0 <= cfg.get("minimum_source_priority", 0) <= 4:
         raise ValueError("Invalid source priority threshold")
@@ -83,14 +94,21 @@ def process_start(pid):
         return None
 
 
-def resources_ready(cfg):
-    pressure = host_pressure()
-    if pressure:
-        return "waiting_resources", pressure
+def storage_ready(cfg):
     for mount in ("/data", "/appdata"):
         stat = os.statvfs(mount)
         if stat.f_bavail * stat.f_frsize < cfg["min_free_gib"] * 1024**3 or stat.f_favail < 4096:
             return "waiting_storage", f"{mount}剩余空间或inode低于运行预算"
+    return "ready", ""
+
+
+def resources_ready(cfg):
+    pressure = host_pressure()
+    if pressure:
+        return "waiting_resources", pressure
+    storage = storage_ready(cfg)
+    if storage[0] != "ready":
+        return storage
     lock = ROOT / "var/experiments/gpu-benchmark.lock"
     with lock.open("a") as stream:
         try:
@@ -122,7 +140,8 @@ def progress(folder):
     folder = Path(folder)
     normalization = folder / "entity-normalization-final"
     jobs = sorted((normalization / "model-jobs").glob("*/summary.json"), key=lambda p: p.stat().st_mtime)
-    paths = [("entity_normalization", jobs[-1].parent if jobs else normalization),
+    paths = [("prognostic_observations", folder / "prognostic-observations/model"),
+             ("entity_normalization", jobs[-1].parent if jobs else normalization),
              ("relations", folder / "stages/relations/extract"),
              ("entities", folder / "stages/entities/extract"),
              ("screening", folder / "screening/qwen35-9b"),
@@ -132,14 +151,16 @@ def progress(folder):
     result = {"batch": folder.name, "stage": state.get("current_stage") or "preparing"}
     for stage, path in paths:
         if path.exists():
-            result["stage"] = stage if stage == "entity_normalization" else state.get("current_stage") or stage
+            result["stage"] = stage if stage in {"entity_normalization", "prognostic_observations"} else state.get("current_stage") or stage
             summary = path / "summary.json"
             if summary.exists():
                 value = read(summary)
                 result.update(model_state=value.get("state"), completed=value.get("completed", value.get("processed")),
                               total=value.get("total", value.get("expected", value.get("count"))))
             break
-    if (folder / "final/summary.json").exists():
+    if result["stage"] != "prognostic_observations" and (
+        (folder / "final/summary.json").exists() or (folder / "final/tumor-api-gaps.json").exists()
+    ):
         result["stage"] = "reporting"
     return result
 
@@ -199,6 +220,16 @@ class Worker:
             if row["pid"] and row["process_start"] and process_start(row["pid"]) == row["process_start"]:
                 self.publish("waiting_process", "上次子进程仍在运行，等待退出后恢复，避免重复调用模型")
                 return False
+            folder = self.root / "batches" / row["id"]
+            if (folder / "final/tumor-api-gaps.json").is_file():
+                # A process can exit after the DB commit and before persisting its receipt.
+                try:
+                    frozen = checkpoint(folder, CANDIDATES)
+                except (OSError, ValueError, KeyError):
+                    pass  # An incomplete or obsolete package follows ordinary checkpoint recovery.
+                else:
+                    self.queue.wait_for_delivery(row["id"], frozen, "候选包已生成，恢复后核对入库回执")
+                    continue
             self.queue.failure(row["id"], "服务中断，复用原批次断点", interrupted=True)
         return True
 
@@ -206,12 +237,19 @@ class Worker:
         logs = folder / "service-logs"
         logs.mkdir(parents=True, exist_ok=True)
         with (logs / f"{label}.log").open("ab") as output:
+            log_offset = output.tell()
             process = subprocess.Popen(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
                                        stdin=subprocess.DEVNULL, start_new_session=True,
                                        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1",
                                             "TRANSFORMERS_OFFLINE": "1", "TOKENIZERS_PARALLELISM": "false"})
             try:
                 self.supervise(process, folder, label)
+            except RuntimeError as exc:
+                if label == "pipeline" and process.returncode and process.returncode > 0:
+                    stage = failed_write_stage(logs / f"{label}.log", log_offset)
+                    if stage:
+                        raise DeliveryUnavailable(stage) from exc
+                raise
             finally:
                 # Also runs when updating the ledger or status fails. Never
                 # leave an unsupervised model consuming shared host resources.
@@ -300,6 +338,23 @@ class Worker:
                 raise ValueError("Source content failed verification")
         return sources / "snapshot.json", selection_file
 
+    def finish_candidate_delivery(self, folder, saved):
+        # Keep the status heartbeat alive while the external importer commits.
+        # Only this thread accesses the queue's SQLite connection.
+        reason = "正在核对冻结候选包与入库回执"
+        self.publish("running", reason)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            job = executor.submit(complete_candidate_delivery, folder, saved)
+            charged_at = time.monotonic()
+            while not job.done():
+                wait([job], timeout=STATUS_UPDATE_SECONDS)
+                now = time.monotonic()
+                self.queue.charge(self.active, now - charged_at)
+                charged_at = now
+                if not job.done():
+                    self.publish("running", reason)
+            job.result()
+
     def execute(self, batch):
         self.active = batch["id"]
         folder = self.root / "batches" / self.active
@@ -309,17 +364,53 @@ class Worker:
             if batch["method"] != self.method["id"]:
                 raise ValueError("Frozen extraction method changed; retain batch for explicit version migration")
             method_file = folder / "service-method.json"
-            if not method_file.exists():
+            if method_file.exists():
+                # A retry may run long after this process first read the method.
+                verify_frozen_method(read(method_file), pipeline_method(self.method.get("clinical_profile")), batch["method"])
+            else:
                 atomic_json(method_file, self.method)
-            snapshot, selection = self.prepare(folder, self.queue.papers(self.active))
-            profile_args = (["--clinical-profile", self.method["clinical_profile"]]
-                            if self.method.get("clinical_profile") else [])
-            self.child([sys.executable, "-B", "scripts/run_literature_batch.py", "--root", str(folder),
-                        "--snapshot", str(snapshot), "--selection-file", str(selection),
-                        "--dictionary", self.cfg["dictionary"], "--import-to-local", *profile_args], folder, "pipeline")
+            profile = self.method.get("clinical_profile")
+            # v2 keeps the complete frozen v1 primary run and adds its own source-bound study observations.
+            primary_profile = "target-clinical-focus-v1" if profile == PROGNOSTIC_PROFILE else profile
+            profile_args = ["--clinical-profile", primary_profile] if primary_profile else []
+            saved = (self.queue.delivery_checkpoint(self.active)
+                     if batch.get("state") in {"waiting_delivery", "retry"} else None)
+            if saved and saved["stage"] == CANDIDATES:
+                self.finish_candidate_delivery(folder, saved)
+            else:
+                if saved and saved != checkpoint(folder, saved["stage"]):
+                    raise ValueError("Frozen extraction changed while waiting for biomed delivery")
+                if saved:
+                    snapshot, selection = folder / "sources/snapshot.json", folder / "source-selection.json"
+                else:
+                    snapshot, selection = self.prepare(folder, self.queue.papers(self.active))
+                self.child([sys.executable, "-B", "scripts/run_literature_batch.py", "--root", str(folder),
+                            "--snapshot", str(snapshot), "--selection-file", str(selection),
+                            "--dictionary", self.cfg["dictionary"], "--import-to-local", *profile_args], folder, "pipeline")
             report = batch_report(folder)
+            if profile == PROGNOSTIC_PROFILE:
+                output = folder / "prognostic-observations"
+                self.child([sys.executable, "-B", "scripts/extract_prognostic_observations.py",
+                            "--batch", str(folder), "--output", str(output), "--import-to-local"], folder, "prognostic")
+                supplement = read(output / "summary.json")
+                report["prognostic_observations"] = {k: v for k, v in supplement.items() if k != "unresolved"}
+                for article in report["articles"]:
+                    specific = supplement.get("articles", {}).get(article["pmid"])
+                    if specific:
+                        article["prognostic_observations"] = specific
+                        if article["queue_state"] == "completed" and specific["unresolved_items"]:
+                            article["queue_state"] = "partial"
+                atomic_json(folder / "processing-report.json", report)
             self.queue.complete(self.active, report)
             self.publish("batch_completed")
+        except DeliveryUnavailable as exc:
+            try:
+                frozen = checkpoint(folder, exc.stage)
+            except (OSError, ValueError, KeyError) as err:
+                self.queue.failure(self.active, f"Unverified biomed delivery checkpoint: {str(err)[:300]}")
+            else:
+                self.queue.wait_for_delivery(self.active, frozen, str(exc))
+                self.publish("waiting_delivery", str(exc))
         except InterruptedError as exc:
             self.queue.failure(self.active, str(exc), interrupted=True)
         except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
@@ -413,13 +504,23 @@ class Worker:
         if daily_seconds is not None and used["seconds"] >= daily_seconds:
             self.publish("waiting_budget", "今日运行时间预算已用完，服务保留断点，次日自动继续")
             return
-        state, reason = resources_ready(self.cfg)
+        pending = self.queue.db.execute("""SELECT * FROM batches WHERE state='waiting_delivery'
+                                           ORDER BY created LIMIT 1""").fetchone()
+        # Registry replay still uses the original checkpoints and normalization model.
+        # A finished v1 candidate payload can be written even while its GPU is busy.
+        cpu_delivery = (pending and self.method.get("clinical_profile") != PROGNOSTIC_PROFILE
+                        and self.queue.delivery_checkpoint(pending["id"])["stage"] == CANDIDATES)
+        local_receipt = cpu_delivery and (self.root / "batches" / pending["id"] / "final/import-receipt.json").is_file()
+        if pending and not local_receipt and not web_running():
+            self.publish("waiting_delivery", pending["error"])
+            return
+        state, reason = storage_ready(self.cfg) if cpu_delivery else resources_ready(self.cfg)
         if state != "ready":
             self.publish(state, reason)
             return
-        batch = self.queue.next_batch(self.method["id"], self.cfg["batch_size"],
-                                      self.cfg["daily_articles"], self.cfg["daily_runtime_seconds"],
-                                      minimum_priority=self.cfg.get("minimum_source_priority", 0))
+        batch = dict(pending) if pending else self.queue.next_batch(
+            self.method["id"], self.cfg["batch_size"], self.cfg["daily_articles"],
+            self.cfg["daily_runtime_seconds"], minimum_priority=self.cfg.get("minimum_source_priority", 0))
         if batch:
             self.execute(batch)
         else:

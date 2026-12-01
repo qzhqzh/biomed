@@ -9,7 +9,7 @@ from xml.etree.ElementTree import tostring
 from django.db import transaction
 
 from apps.curation.models import Material, MaterialVersion, Passage
-from apps.curation.network import SourceBlocked, fetch, fetch_json, text, xml
+from apps.curation.network import SourceBlocked, fetch, fetch_json, strip_namespaces, text, xml
 from apps.curation.storage import read_blob, store_blob
 
 PARSER_VERSION = "text-v1-pypdf-6.20.0-jats-1"
@@ -238,12 +238,6 @@ def acquire_pubmed(pmid):
         if pmcid
         else "已保存元数据；未提供 PMC 全文标识，可上传合法持有的 PDF。",
     }
-
-
-def strip_namespaces(root):
-    for node in root.iter():
-        node.tag = node.tag.rsplit("}", 1)[-1]
-    return root
 
 
 def validate_pmc(content, pmcid, identifiers):

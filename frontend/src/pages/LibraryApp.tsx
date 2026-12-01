@@ -23,6 +23,9 @@ import {
 } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { MaterialProcessing } from "@/components/curation/MaterialProcessing";
+import { PassageAnnotation } from "@/components/knowledge/PassageAnnotation";
+import { ArticleReviewPassages } from "@/components/knowledge/ArticleReviewPassages";
+import { ArticleTables } from "@/components/knowledge/ArticleTables";
 import { LiteratureCollectionPanel } from "@/components/curation/LiteratureCollection";
 import { ErrorMessage, NoData, Status } from "@/components/curation/Common";
 import { useUnsavedChanges } from "@/lib/navigation";
@@ -620,6 +623,12 @@ export default function LibraryApp() {
                         </div>
                       </>
                     )}
+                    {detail.data.kind === "paper" && selectedVersion?.integrity_status === "valid" && (
+                      <ArticleReviewPassages key={selectedVersion.id} versionId={selectedVersion.id} />
+                    )}
+                    {detail.data.kind === "paper" && selectedVersion?.integrity_status === "valid" && selectedVersion.media_type === "application/jats+xml" && (
+                      <ArticleTables key={`tables-${selectedVersion.id}`} versionId={selectedVersion.id} />
+                    )}
                     <h3 className="font-semibold">
                       {selectedVersion?.integrity_status === "quarantined"
                         ? "隔离原文（不可用于证据）"
@@ -638,6 +647,9 @@ export default function LibraryApp() {
                           <p className="mt-2 text-xs text-muted-foreground">
                             解析版本：{p.parser_version}
                           </p>
+                          {detail.data?.kind === "paper" && selectedVersion?.integrity_status === "valid" && (
+                            <PassageAnnotation passageId={p.id} title={p.locator} />
+                          )}
                         </article>
                       ))
                     ) : (

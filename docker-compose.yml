@@ -80,7 +80,11 @@ services:
     command: ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 320"]
     ports:
       - "${BIOTOOLS_HOST_PORT:-${BIOTOOLS_PORT:-50011}}:8000"
-    environment: *app-environment
+    environment:
+      <<: *app-environment
+      BIOMED_BLIND_READING_DIR: ${BIOMED_BLIND_READING_DIR:-}
+      BIOMED_FINDING_AUDIT_DIR: ${BIOMED_FINDING_AUDIT_DIR:-}
+      BIOMED_BLIND_READING_PRACTICE: ${BIOMED_BLIND_READING_PRACTICE:-0}
     volumes: *app-volumes
     restart: unless-stopped
     healthcheck:

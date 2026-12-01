@@ -21,7 +21,7 @@ type Processing = {
 const STATES: Record<string, string> = {
   running: "处理中", batch_completed: "本批已完成", waiting: "等待下一批", waiting_budget: "等待下一日预算",
   waiting_gpu: "等待空闲显卡", waiting_storage: "等待存储恢复", waiting_environment: "等待运行环境恢复",
-  waiting_resources: "等待主机资源空闲",
+  waiting_resources: "等待主机资源空闲", waiting_delivery: "等待写回 biomed",
   waiting_process: "等待上次进程退出", paused: "已暂停", stopped: "已停止", unavailable: "未接通",
   completed: "已完成", partial: "部分完成", excluded: "分类排除", failed: "失败已隔离", retry: "等待重试", ready: "待执行",
   preparing: "准备来源", classification: "4B文献分类", screening: "9B段落筛选", entities: "9B实体抽取",
@@ -77,12 +77,12 @@ export function KnowledgeProcessing() {
         {data.batches.map(batch => <details key={batch.id} className="py-3">
           <summary className="cursor-pointer break-words text-sm">
             {STATES[batch.state] ?? batch.state} · {batch.summary.articles?.length ?? data.limits?.batch_size ?? "—"} 篇
-            · {batch.summary.knowledge_records ?? 0} 条记录 · {hours(batch.seconds)} 小时
+            · {batch.state === "waiting_delivery" ? "提取结果已保留" : `${batch.summary.knowledge_records ?? 0} 条记录`} · {hours(batch.seconds)} 小时
             <span className="ml-2 text-xs text-muted-foreground">{batch.id}</span>
           </summary>
           <div className="mt-3 space-y-2 pl-3 text-sm">
             {batch.error && <p className="break-words text-destructive">{batch.error}</p>}
-            <p>执行尝试 {batch.attempts} 次 · 结构合格 {batch.summary.structurally_eligible ?? 0} 条 · 目标离线结构通过 {batch.summary.offline_ready_count ?? 0} 条</p>
+            {batch.state !== "waiting_delivery" && <p>执行尝试 {batch.attempts} 次 · 结构合格 {batch.summary.structurally_eligible ?? 0} 条 · 目标离线结构通过 {batch.summary.offline_ready_count ?? 0} 条</p>}
             {batch.summary.target_readiness && <p className="rounded bg-muted/50 p-3 text-sm/relaxed">
               结构合格的 {batch.summary.target_readiness.structurally_eligible} 条中：
               当前证据中心不能表达 {batch.summary.target_readiness.counts.outside_target ?? 0} 条，
