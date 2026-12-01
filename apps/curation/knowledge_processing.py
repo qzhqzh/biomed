@@ -10,6 +10,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from apps.curation.prognostic_facts import PROFILE as PROGNOSTIC_PROFILE
 from apps.curation.pubtator import atomic_json, read
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,9 +30,11 @@ def utc_day(now=None):
     return datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).date().isoformat()
 
 
-def pipeline_method(clinical_profile=None):
+def pipeline_method(clinical_profile=None, *, project_root=None):
     # Operating budgets are independent of extraction identity. Frozen methods
     # include prompts, adapters and model manifests, never mutable entity rules.
+    # The historical relative names remain the keys even if an entry is a symlink.
+    project_root = ROOT if project_root is None else Path(project_root)
     names = ["scripts/run_literature_batch.py", "scripts/run_minimal_pipeline.py",
              "scripts/prepare_minimal_e2e.py", "scripts/light_entity_pilot.py",
              "apps/curation/minimal_knowledge.py", "apps/curation/knowledge_eligibility.py",
@@ -39,21 +42,35 @@ def pipeline_method(clinical_profile=None):
              "apps/curation/knowledge_target_mapping.py", "apps/curation/entity_normalization.py",
              "var/experiments/three-class-20261022/task-definition-v1.json",
              "var/experiments/lean-entities-20261029/definition.json"]
-    files = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in names}
+    files = {name: hashlib.sha256((project_root / name).read_bytes()).hexdigest() for name in names}
     if clinical_profile:
-        if clinical_profile != "target-clinical-focus-v1":
+        if clinical_profile not in ("target-clinical-focus-v1", PROGNOSTIC_PROFILE):
             raise ValueError("Unknown clinical profile")
         for name in ("apps/curation/knowledge_relation_clinical_prompt.py",
                      "apps/curation/knowledge_screening_clinical_prompt.py",
                      "apps/curation/knowledge_clinical_mapping.py", "apps/curation/knowledge_export.py",
                      "apps/curation/knowledge_source_priority.py", "data/knowledge/genes.jsonl"):
-            files[name] = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            files[name] = hashlib.sha256((project_root / name).read_bytes()).hexdigest()
+        if clinical_profile == PROGNOSTIC_PROFILE:
+            for name in ("apps/curation/prognostic_facts.py", "scripts/extract_prognostic_observations.py",
+                         "scripts/benchmark_knowledge_candidates.py", "scripts/benchmark_passage_screening.py"):
+                files[name] = hashlib.sha256((project_root / name).read_bytes()).hexdigest()
         files["clinical_profile"] = clinical_profile
     for name in ("Qwen3.5-4B", "Qwen3.5-9B"):
         path = Path("/data/models") / name / "download-manifest.json"
         files[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
     return {"version": VERSION, "parser": PARSER, "files": files, "id": identity(files),
             "clinical_profile": clinical_profile}
+
+
+def verify_frozen_method(frozen, current, expected_id):
+    files = frozen.get("files") if isinstance(frozen, dict) else None
+    if not isinstance(files, dict) or frozen.get("id") != identity(files) or frozen["id"] != expected_id:
+        raise ValueError("Frozen service-method digest differs from its contents or batch")
+    if (current["id"] != frozen["id"]
+            or any(current.get(key) != frozen.get(key) for key in ("version", "parser", "clinical_profile"))):
+        changed = sorted(k for k in current["files"].keys() | files.keys() if current["files"].get(k) != files.get(k))
+        raise ValueError(f"Frozen extraction method changed: {', '.join(changed) or 'method metadata'}")
 
 
 def source_page(database=DATABASE, after="", limit=256, *, lock_timeout=.5):
@@ -246,7 +263,7 @@ class Queue:
     def start(self, batch, now=None):
         now = time.time() if now is None else now
         with self.db:
-            changed = self.db.execute("UPDATE batches SET state='running',attempts=attempts+1,updated=?,error='' WHERE id=? AND state IN ('ready','retry')", (now, batch)).rowcount
+            changed = self.db.execute("UPDATE batches SET state='running',attempts=attempts+1,updated=?,error='' WHERE id=? AND state IN ('ready','retry','waiting_delivery')", (now, batch)).rowcount
             if changed != 1:
                 raise ValueError("Batch is not claimable")
             self.db.execute("UPDATE papers SET state='running',updated=? WHERE batch_id=?", (now, batch))
@@ -255,6 +272,23 @@ class Queue:
     def process(self, batch, pid, token):
         with self.db:
             self.db.execute("UPDATE batches SET pid=?,process_start=? WHERE id=?", (pid, token, batch))
+
+    def wait_for_delivery(self, batch, checkpoint, reason, now=None):
+        """Web availability is independent of the batch's inference failure budget."""
+        now = time.time() if now is None else now
+        with self.db:
+            changed = self.db.execute("""UPDATE batches SET state='waiting_delivery', updated=?, error=?,
+                attempts=attempts-1,pid=NULL,process_start=NULL WHERE id=? AND state='running'""",
+                (now, reason, batch)).rowcount
+            if changed != 1:
+                raise ValueError("Only a running batch can defer its pending delivery")
+            self.db.execute("UPDATE papers SET state='assigned',updated=? WHERE batch_id=?", (now, batch))
+            self.event(batch, "waiting_delivery", checkpoint, now)
+
+    def delivery_checkpoint(self, batch):
+        row = self.db.execute("""SELECT detail FROM events WHERE batch_id=? AND kind='waiting_delivery'
+                               ORDER BY id DESC LIMIT 1""", (batch,)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def charge(self, batch, seconds, now=None):
         if seconds < 0:

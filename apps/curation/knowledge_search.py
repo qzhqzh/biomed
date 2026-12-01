@@ -108,7 +108,7 @@ def knowledge_data(candidate, *, filters=None, history=False):
     if history:
         data["review_history"] = [
             {**review_data(item), "result": item.result}
-            for item in candidate.reviews.select_related("actor")
+            for item in candidate.reviews.exclude(kind="fact_check").select_related("actor")
         ]
     return data
 

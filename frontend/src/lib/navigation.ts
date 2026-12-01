@@ -6,6 +6,8 @@ export const ROUTES = {
   "/knowledge/cancers/": { page: "standards-root", title: "癌种分类" },
   "/knowledge/drugs/": { page: "standards-root", title: "药物" },
   "/knowledge/search/": { page: "knowledge-search-root", title: "知识检索" },
+  "/knowledge/blind-reading/": { page: "blind-reading-root", title: "文献独立核读" },
+  "/knowledge/facts/": { page: "knowledge-facts-root", title: "文献事实" },
   "/knowledge/candidates/": { page: "knowledge-candidates-root", title: "知识候选" },
   "/knowledge/entities/": { page: "entity-registry-root", title: "实体库与名称对齐" },
   "/knowledge/standards/": { page: "standards-root", title: "标准实体" },

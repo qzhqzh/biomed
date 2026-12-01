@@ -62,6 +62,7 @@ const NAV_DATABASES = [
   { title: "癌种分类", href: "/knowledge/cancers/", icon: BookOpen },
   { title: "药物", href: "/knowledge/drugs/", icon: Pill },
   { title: "知识检索", href: "/knowledge/search/", icon: FileSearch },
+  { title: "文献事实", href: "/knowledge/facts/", icon: BookOpen },
   { title: "知识候选", href: "/knowledge/candidates/", icon: FileSearch },
   { title: "实体库与名称对齐", href: "/knowledge/entities/", icon: Database },
 ]

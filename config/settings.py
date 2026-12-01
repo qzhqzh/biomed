@@ -283,6 +283,7 @@ ANNOVAR_PUBLIC_ENABLED = env_bool("ANNOVAR_PUBLIC_ENABLED", False)
 EVIDENCE_API_URL = os.environ.get("EVIDENCE_API_URL", "http://127.0.0.1:18765")
 
 # Versioned document storage and the optional, explicitly configured model adapter.
+BIOMED_FINDING_AUDIT_DIR = os.environ.get("BIOMED_FINDING_AUDIT_DIR")
 CURATION_STORAGE_DIR = Path(os.environ.get("CURATION_STORAGE_DIR", BASE_DIR / "var" / "library"))
 TRANSCRIPT_STRUCTURE_DIR = Path(os.environ.get(
     "TRANSCRIPT_STRUCTURE_DIR", CURATION_STORAGE_DIR / "reference" / "transcript-structures"
@@ -306,3 +307,7 @@ FILE_UPLOAD_HANDLERS = [
     "django.core.files.uploadhandler.MemoryFileUploadHandler",
     "django.core.files.uploadhandler.TemporaryFileUploadHandler",
 ]
+
+# Optional frozen, local study. Only its bibliographic catalog is sent to the reader.
+BLIND_READING_DIR = os.environ.get("BIOMED_BLIND_READING_DIR")
+BLIND_READING_PRACTICE = env_bool("BIOMED_BLIND_READING_PRACTICE")

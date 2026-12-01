@@ -26,6 +26,13 @@ jobs:
       - run: npm --prefix frontend ci
       - run: npm --prefix frontend run build
       - run: python manage.py test apps.curation apps.annotations apps.evidence apps.portal --noinput
+      - name: Literature review and delivery regression tests
+        run: >-
+          python -m unittest
+          scripts.test_compare_reading_times
+          scripts.test_knowledge_delivery
+          scripts.test_prognostic_observations
+          scripts.test_recover_unclassified_fulltext
 
   oncology:
     runs-on: ubuntu-latest

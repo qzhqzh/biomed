@@ -116,5 +116,11 @@ def xml(content):
     return ElementTree.fromstring(content)
 
 
+def strip_namespaces(root):
+    for node in root.iter():
+        node.tag = node.tag.rsplit("}", 1)[-1]
+    return root
+
+
 def text(node):
     return " ".join("".join(node.itertext()).split()) if node is not None else ""

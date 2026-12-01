@@ -4,11 +4,17 @@ from apps.curation import (
     entity_registry_views,
     knowledge_processing_views,
     knowledge_search,
+    knowledge_unprocessed_views,
     knowledge_views,
+    literature_fact_views,
+    passage_annotation_views,
     research_views,
     views,
 )
+from apps.curation.blind_reading import reading
 from apps.curation.drug_hierarchy import drug_tree
+from apps.curation.finding_audit_views import finding_audit
+from apps.curation.jats_table_views import version_tables
 
 urlpatterns = [
     path("knowledge-processing/", knowledge_processing_views.status),
@@ -20,6 +26,17 @@ urlpatterns = [
     path("entity-registry/rules/<uuid:pk>/", entity_registry_views.rules),
     path("entity-registry/rules/<uuid:pk>/review/", entity_registry_views.review_rule),
     path("knowledge/", knowledge_search.knowledge),
+    path("knowledge/blind-reading/", reading),
+    path("knowledge/facts/", literature_fact_views.facts),
+    path("knowledge/facts/unprocessed/", knowledge_unprocessed_views.unprocessed_facts),
+    path("knowledge/facts/<uuid:pk>/", literature_fact_views.facts),
+    path("knowledge/facts/<uuid:pk>/payload/", literature_fact_views.download_payload),
+    path("knowledge/facts/<uuid:pk>/review/", literature_fact_views.review),
+    path("knowledge/facts/<uuid:pk>/finding-audit/", finding_audit),
+    path("knowledge/passages/<uuid:pk>/annotations/", passage_annotation_views.annotations),
+    path("knowledge/versions/<uuid:pk>/passages/", passage_annotation_views.version_passages),
+    path("knowledge/versions/<uuid:pk>/tables/", version_tables),
+    path("knowledge/versions/<uuid:pk>/references/", passage_annotation_views.version_references),
     path("knowledge/<uuid:pk>/", knowledge_search.knowledge),
     path("knowledge/<uuid:pk>/review/", knowledge_search.review_knowledge),
     path("knowledge-entities/", knowledge_views.entities),

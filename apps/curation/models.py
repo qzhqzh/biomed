@@ -24,6 +24,7 @@ from apps.curation.knowledge_models import (  # noqa: F401
     KnowledgeReview,
     KnowledgeSearchTerm,
 )
+from apps.curation.passage_annotation_models import PassageAnnotation  # noqa: F401
 from apps.curation.resource_models import (  # noqa: F401
     DrugMoleculeLink,
     EntityTranslation,
@@ -419,3 +420,5 @@ class CollectionFetch(models.Model):
             ),
             models.Index(fields=["started_at"], name="collect_fetch_started"),
         ]
+
+from apps.curation.blind_reading_models import BlindReading as BlindReading  # noqa: E402

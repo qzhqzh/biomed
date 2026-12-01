@@ -15,6 +15,7 @@ from apps.curation.knowledge_processing import (
     batch_report,
     identity,
     source_page,
+    verify_frozen_method,
 )
 from scripts.knowledge_worker import Worker, configuration, host_pressure, process_start
 
@@ -36,6 +37,43 @@ class QueueTests(unittest.TestCase):
     def batch(self, count=5, **kwargs):
         self.queue.discover([paper(i) for i in range(1, count + 1)], "method", now=1)
         return self.queue.next_batch("method", 5, kwargs.get("daily", 10), kwargs.get("seconds", 1000), now=2)
+
+    def test_frozen_method_compatibility_and_integrity(self):
+        files = {"scripts/run_literature_batch.py": "a" * 64}
+        legacy = {"version": "v1", "parser": "text-v1", "files": files, "id": identity(files)}
+        current = {**legacy, "clinical_profile": None}
+        verify_frozen_method(legacy, current, legacy["id"])
+        with self.assertRaisesRegex(ValueError, "digest"):
+            verify_frozen_method({**legacy, "files": {}}, current, legacy["id"])
+        with self.assertRaisesRegex(ValueError, "digest"):
+            verify_frozen_method(legacy, current, "different-queue-method")
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            verify_frozen_method(legacy, {**current, "parser": "text-v2"}, legacy["id"])
+
+    def test_retry_rechecks_disk_method_before_launch(self):
+        entry = "scripts/run_literature_batch.py"
+        files = {entry: "a" * 64}
+        frozen = {"files": files, "id": identity(files), "version": "v1", "parser": "text-v1"}
+        self.queue.discover([paper(1)], frozen["id"], now=1)
+        batch = self.queue.next_batch(frozen["id"], 1, None, None, now=2)
+        self.queue.start(batch["id"], now=3)
+        self.queue.failure(batch["id"], "interrupted", interrupted=True, now=4)
+        method_file = self.root / "batches" / batch["id"] / "service-method.json"
+        atomic_json(method_file, frozen)
+        changed = {entry: "b" * 64}
+        with patch("scripts.knowledge_worker.pipeline_method", side_effect=[
+            frozen, {**frozen, "files": changed, "id": identity(changed)}
+        ]):
+            worker = Worker(self.root)
+            self.addCleanup(worker.queue.close)
+            with patch.object(worker, "prepare") as prepare, patch.object(worker, "child") as child:
+                worker.execute(batch)
+                prepare.assert_not_called()
+                child.assert_not_called()
+        self.assertEqual(json.loads(method_file.read_text()), frozen)
+        state, error = self.queue.db.execute("SELECT state,error FROM batches WHERE id=?", (batch["id"],)).fetchone()
+        self.assertEqual(state, "retry")
+        self.assertIn(entry, error)
 
     def test_priority_gate_leaves_other_sources_queued_without_filling_batch(self):
         self.queue.discover([paper(1, priority=4), paper(2, priority=1)], "method", now=1)

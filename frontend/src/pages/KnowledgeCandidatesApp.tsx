@@ -166,7 +166,9 @@ function CandidateDetail({ candidate, onEntity }: { candidate: KnowledgeCandidat
       </section> : null}
       <section className="flex min-w-0 flex-col gap-3"><h3 className="font-medium">已有模型抽取字段</h3><p className="text-xs text-muted-foreground">以下保留模型结果，属于结构化整理；英文证据在下方原文中核对。药名字段中的治疗类别按词条类型另列，不替代具体药名。</p><FactFields fact={candidate.fact} />
         {typeof candidate.fact.conclusion === "string" ? <p lang="en" className="whitespace-pre-wrap break-words text-sm/relaxed"><strong>结论：</strong>{candidate.fact.conclusion}</p> : null}
-        {typeof candidate.fact.direction === "string" ? <p className="text-xs">关系方向：{candidate.fact.direction}</p> : null}
+        {typeof candidate.fact.observed_feature === "string" && <p className="text-xs">观察特征　{candidate.fact.observed_feature}</p>}
+        {typeof candidate.fact.direction === "string" && <p className="text-xs">关系方向　{knowledgeLabel(candidate.fact.direction)}</p>}
+        {typeof candidate.fact.significance === "string" && <p className="text-xs">统计显著性　{knowledgeLabel(candidate.fact.significance)}</p>}
         {candidate.fact.results ? <JsonDetails title="展开结局与数值" value={candidate.fact.results} /> : null}
         <JsonDetails title="查看完整原始关系结构" value={candidate.fact} />
       </section>
