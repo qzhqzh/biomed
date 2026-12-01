@@ -113,6 +113,45 @@ class BlindReadingTests(TestCase):
         )
         self.assertEqual(summarize(Path("/missing"))["independent_reader_papers"], 0)
 
+    def test_simulation_summary_is_practice_only_and_aggregate_only(self):
+        path = self.root / "simulation.json"
+        summary = {
+            "version": "blind-reading-simulation-v1",
+            "simulated": True,
+            "study_id": self.study,
+            "papers": 1,
+            "simulated_reader_papers": 2,
+            "method_counts": {"full_text": 1, "workbench_empty": 1},
+            "verified_locations_by_kind": {"passage": 2},
+            "receipts": [{"secret": "organizer-only"}],
+        }
+        path.write_text(json.dumps(summary))
+        with self.settings(BLIND_READING_SIMULATION_REPORT=path):
+            self.assertNotIn("simulation", self.client.get(self.url).json())
+            with self.settings(BLIND_READING_PRACTICE=True):
+                result = self.client.get(self.url).json()
+                self.assertEqual(result["simulation"]["without_candidates"], 1)
+                self.assertNotIn("organizer-only", str(result))
+                path.write_text(json.dumps({**summary, "study_id": "another-panel"}))
+                self.assertEqual(self.client.get(self.url).status_code, 503)
+
+    def test_empty_workbench_is_assisted_and_not_independent_gold(self):
+        self.assertEqual(
+            self.post(reading_method="workbench_candidates").status_code, 400
+        )
+        response = self.post(reading_method="workbench_empty")
+        self.assertEqual(response.status_code, 201)
+        report = summarize(Path("/unused"))
+        self.assertEqual(report["readings"][0]["reading_method"], "workbench_empty")
+        self.assertEqual(report["independent_reader_papers"], 0)
+        for update in ({"reading_method": "full_text"}, {}):
+            self.assertEqual(
+                self.post(
+                    previous_revision=1, request_id=str(uuid4()), **update
+                ).status_code,
+                400,
+            )
+
     def test_ambiguous_table_and_honest_zero(self):
         duplicate = {"kind": "table", "statement": "fixture", "quote": "8"}
         self.assertEqual(self.post(findings=[duplicate]).status_code, 400)
@@ -184,6 +223,9 @@ class BlindReadingTests(TestCase):
             response = self.post()
         self.assertEqual(response.status_code, 201)
         self.assertTrue(response.json()["outcome"]["practice"])
+        self.assertEqual(
+            self.post(previous_revision=1, request_id=str(uuid4())).status_code, 400
+        )
         report = summarize(Path("/missing"))
         self.assertEqual(report["independent_reader_papers"], 0)
         self.assertEqual(report["reader_finding_counts_by_stage"], {})

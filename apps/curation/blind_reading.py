@@ -15,10 +15,11 @@ from apps.curation.knowledge_views import _response
 from apps.curation.models import BlindReading
 
 
-def read_pack():
-    if not settings.BLIND_READING_DIR:
+def read_pack(directory=None):
+    directory = settings.BLIND_READING_DIR if directory is None else directory
+    if not directory:
         return None
-    root = Path(settings.BLIND_READING_DIR)
+    root = Path(directory)
     cat = json.loads((root / "catalog.json").read_bytes())
     key = json.loads((root / "organizer.json").read_bytes())
     fields = ("pmid", "pmcid", "title", "version_id", "sha256")
@@ -33,6 +34,40 @@ def read_pack():
     ):
         raise ValueError("冻结清单不一致。")
     return root, cat, {p["pmid"]: p for p in key["papers"]}
+
+
+def practice_summary(catalog):
+    path = getattr(settings, "BLIND_READING_SIMULATION_REPORT", None)
+    if not path or not getattr(settings, "BLIND_READING_PRACTICE", False):
+        return None
+    report = json.loads(Path(path).read_bytes())
+    if (
+        report["version"] != "blind-reading-simulation-v1"
+        or report["simulated"] is not True
+        or report["study_id"] != catalog["study_id"]
+        or report["papers"] != len(catalog["papers"])
+    ):
+        raise ValueError("模拟回执与冻结样本不一致。")
+    methods = report["method_counts"]
+    sources = report["verified_locations_by_kind"]
+    # Only aggregate counts may leave the organizer's report.
+    counts = {
+        "papers": report["papers"],
+        "readings": report["simulated_reader_papers"],
+        "full_text": methods.get("full_text", 0),
+        "with_candidates": methods.get("workbench_candidates", 0),
+        "without_candidates": methods.get("workbench_empty", 0),
+        "passages": sources.get("passage", 0),
+        "cells": sources.get("table", 0),
+    }
+    if (
+        any(type(v) is not int or v < 0 for v in counts.values())
+        or counts["readings"] != 2 * counts["papers"]
+        or counts["full_text"] != counts["papers"]
+        or counts["with_candidates"] + counts["without_candidates"] != counts["papers"]
+    ):
+        raise ValueError("模拟回执的核读计数不一致。")
+    return counts
 
 
 def bounded(value, limit):
@@ -104,9 +139,25 @@ def resolve_finding(row, locations):
     }
 
 
+# Legacy submissions only recorded whether model results had been seen.
+READING_METHODS = {
+    "full_text": False,
+    "workbench_empty": False,
+    "workbench_candidates": True,
+    "prior_exposure": True,
+}
+
+
 def prepare_reading(body, root, paper):
     if body.get("finished") is not True or type(body.get("seen_model")) is not bool:
         raise ValueError("请确认已核读正文及结果表，并说明是否看过模型答案。")
+    method = body.get("reading_method")
+    if "reading_method" in body and (
+        not isinstance(method, str)
+        or method not in READING_METHODS
+        or READING_METHODS[method] != body["seen_model"]
+    ):
+        raise ValueError("核读方式与模型结果查看记录不一致。")
     rows = body.get("findings")
     if (
         not isinstance(rows, list)
@@ -131,6 +182,7 @@ def prepare_reading(body, root, paper):
         raise ValueError("有重复提交的同一发现。")
     return {
         "practice": bool(getattr(settings, "BLIND_READING_PRACTICE", False)),
+        **({"reading_method": method} if method else {}),
         "source_sha256": paper["sha256"],
         "version_id": paper["version_id"],
         "seen_model": body["seen_model"],
@@ -159,6 +211,10 @@ def reading(request):
     root, cat, key = pack
     history = BlindReading.objects.filter(study=cat["study_id"], actor=request.user)
     if request.method == "GET":
+        try:
+            simulation = practice_summary(cat)
+        except (TypeError, OSError, ValueError, KeyError):
+            return _response({"error": "无法核对练习报告与本次样本。"}, status=503)
         current = {}
         for review in history.order_by("pmid", "-revision"):
             if review.pmid not in current:
@@ -171,6 +227,7 @@ def reading(request):
                 "configured": True,
                 "practice": getattr(settings, "BLIND_READING_PRACTICE", False),
                 **cat,
+                **({"simulation": simulation} if simulation else {}),
                 "readings": current,
             }
         )
@@ -196,6 +253,22 @@ def reading(request):
             if existing or (last.revision if last else 0) != previous:
                 return _response({"error": "核读已更新，请刷新。"}, status=409)
             result = prepare_reading(body, root, paper)
+            if last and last.outcome.get("practice") and not result["practice"]:
+                raise ValueError("练习记录不能转为正式核读。")
+            if last and last.outcome.get("reading_method"):
+                previous_method = last.outcome["reading_method"]
+                if "reading_method" not in result:
+                    raise ValueError("更新核读时须保留核读方式。")
+                if (
+                    previous_method != "full_text"
+                    and result["reading_method"] == "full_text"
+                ):
+                    raise ValueError("已使用工作台或接触模型结果，无法改为独立核读。")
+                if (
+                    previous_method == "prior_exposure"
+                    and result["reading_method"] != "prior_exposure"
+                ):
+                    raise ValueError("须保留先前接触模型结果的记录。")
             if last and last.outcome["seen_model"] and not result["seen_model"]:
                 raise ValueError("已经参考过模型答案的核读须保留该标记。")
             record = BlindReading.objects.create(

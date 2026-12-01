@@ -184,3 +184,134 @@ class FindingAuditTests(TestCase):
         for records, snapshot in cases:
             with self.assertRaises(ValueError):
                 report(records, snapshot)
+
+
+class CrossPassageTests(TestCase):
+    @staticmethod
+    def sources(first, second):
+        import uuid
+
+        snapshot = frozen(first)
+        doc = snapshot["snapshot"]["documents"][0]
+        doc["passages"].append(
+            {
+                **doc["passages"][0],
+                "id": str(uuid.UUID(int=2)),
+                "ordinal": 3,
+                "locator": "front/article-meta/abstract/p:1",
+                "text": second,
+            }
+        )
+        doc["passages_sha256"] = snapshot_digest(doc["passages"])
+        snapshot["sha256"] = snapshot_digest(snapshot["snapshot"])
+        return snapshot
+
+    @staticmethod
+    def candidate(group, passage):
+        result = row(group)
+        result["anchors"][0].update(
+            passage_id=passage["id"],
+            locator=passage["locator"],
+            end=len(passage["text"]),
+            quote=passage["text"],
+        )
+        return result
+
+    def test_distinct_spans_anchor_pairs_and_context(self):
+        sentence = "In group A, the pain score changed from 18 to 12 units."
+        source = self.sources(
+            sentence, "However, in group A, the pain score changed from 18 to 12 units."
+        )
+        a, b = [
+            self.candidate(g, p)
+            for g, p in zip(
+                ["g1", "g2"], source["snapshot"]["documents"][0]["passages"]
+            )
+        ]
+        article = report([a, b], source)
+        self.assertEqual(article["duplicate_suggestions"], [])
+        (link,) = article["cross_passage_suggestions"]
+        self.assertEqual(link["kind"], "repeated_wording")
+        self.assertEqual(link["candidate_pairs"], [["g1", "g2"]])
+        self.assertEqual([s["member_ids"] for s in link["sources"]], [["g1"], ["g2"]])
+        for field in [
+            "population",
+            "comparator",
+            "treatment",
+            "conditions",
+            "direction",
+            "significance",
+            "timepoint",
+            "drug_names",
+            "conclusion",
+        ]:
+            with self.subTest(field=field):
+                changed = deepcopy(b)
+                changed["fact"][field] = "different"
+                self.assertEqual(
+                    report([a, changed], source)["cross_passage_suggestions"][0][
+                        "candidate_pairs"
+                    ],
+                    [],
+                )
+        only = report([a], source)["cross_passage_suggestions"][0]
+        self.assertEqual(only["candidate_pairs"], [])
+        self.assertEqual(only["sources"][1]["member_ids"], [])
+
+    def test_distinct_population_endpoint_units_values_and_time_do_not_merge(self):
+        text = "At 6 weeks, adults in group A had a pain score of 18 versus 12 mm in group B."
+        for other in [
+            text.replace("6 weeks", "6 months"),
+            text.replace("adults", "children"),
+            text.replace("group A", "group B", 1),
+            text.replace("pain score", "response score"),
+            text.replace("18 versus 12", "12 versus 18"),
+            text.replace("12 mm", "12 mM"),
+            "Previously, " + text.lower(),
+            text.replace("12 mm", "<12 mm"),
+        ]:
+            with self.subTest(other=other):
+                source = self.sources(text, other)
+                a = self.candidate(
+                    "g1", source["snapshot"]["documents"][0]["passages"][0]
+                )
+                self.assertEqual(report([a], source)["cross_passage_suggestions"], [])
+
+    def test_shared_estimate_and_interval_difference_are_only_source_clues(self):
+        text = "At 6 months, adults with marker expression had higher pain score (OR = 2.34; 95% CI: 1.23–4.80)."
+        body = "Pain score was higher at 6 months in adults with marker expression (odds ratio 2.34, 95% confidence interval 1.23–4.80)."
+        controls = [
+            (body, "shared_estimate"),
+            (body.replace("4.80", "4.81"), "interval_difference"),
+            (body.replace("6 months", "12 months"), None),
+            (
+                body.replace("pain score", "response").replace(
+                    "Pain score", "Response"
+                ),
+                None,
+            ),
+            (body.replace("2.34", "2.35"), None),
+            (body.replace("95%", "90%"), None),
+            (body.replace("odds ratio", "hazard ratio"), None),
+            (body.replace("was higher", "was not higher"), None),
+            (body.replace("marker expression", "obesity"), None),
+            (body.replace("1.23–4.80", "1.21–4.81"), None),
+            ("Prior studies reported that " + body, None),
+        ]
+        for other, expected in controls:
+            with self.subTest(other=other):
+                source = self.sources(text, other)
+                a = self.candidate(
+                    "g1", source["snapshot"]["documents"][0]["passages"][0]
+                )
+                a["fact"]["results"][0].update(
+                    group="adults with marker expression",
+                    value="OR = 2.34; 95% CI: 1.23–4.80",
+                )
+                self.assertEqual(
+                    [
+                        s["kind"]
+                        for s in report([a], source)["cross_passage_suggestions"]
+                    ],
+                    [expected] if expected else [],
+                )

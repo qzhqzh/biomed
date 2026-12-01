@@ -9,11 +9,80 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET
 
 from apps.curation.finding_audit import CONTEXT_FIELDS, STAGES, VERSION
+from apps.curation.finding_restatements import OUTCOMES
+from apps.curation.knowledge_storage import digest
 from apps.curation.knowledge_target_readiness import MESSAGES
 from apps.curation.knowledge_views import _response
 from apps.curation.models import KnowledgeCandidate, Passage
 
 DIFFERENCES = set(CONTEXT_FIELDS) | {"result_group", "reported_value", "statement"}
+
+
+def _public_cross(article, candidate, members):
+    links = article.get("cross_passage_suggestions", [])
+    selected = [
+        link
+        for link in links
+        if any(candidate.group_id in source["member_ids"] for source in link["sources"])
+    ]
+    passage_ids = {s["passage_id"] for link in selected for s in link["sources"]}
+    passages = {
+        str(p.pk): p
+        for p in Passage.objects.filter(
+            version_id=candidate.version_id, pk__in=passage_ids
+        )
+    }
+    output = []
+    for link in selected:
+        a, b = link["sources"]
+        if a["passage_id"] == b["passage_id"] or link["kind"] not in OUTCOMES:
+            raise ValueError("Invalid cross-passage link")
+        sources = []
+        for ref in (a, b):
+            passage = passages[ref["passage_id"]]
+            start, end = ref["start"], ref["end"]
+            if (
+                passage.locator != ref["locator"]
+                or type(start) is not int
+                or type(end) is not int
+                or not 0 <= start < end <= len(passage.text)
+                or not set(ref["member_ids"]) <= members.keys()
+                or digest(passage.text[start:end]) != ref["quote_sha256"]
+            ):
+                raise ValueError("Cross-passage source verification failed")
+            sources.append(
+                {
+                    "locator": passage.locator,
+                    "start": start,
+                    "end": end,
+                    "quote": passage.text[start:end],
+                    "current": candidate.group_id in ref["member_ids"],
+                }
+            )
+        others = []
+        for pair in link["candidate_pairs"]:
+            first, second = pair
+            if (
+                link["kind"] != "repeated_wording"
+                or first == second
+                or not (
+                    (first in a["member_ids"] and second in b["member_ids"])
+                    or (second in a["member_ids"] and first in b["member_ids"])
+                )
+            ):
+                raise ValueError("Invalid cross-passage candidate pair")
+            if candidate.group_id in pair:
+                other = second if first == candidate.group_id else first
+                others.append({"group_id": other, "id": members[other][0]})
+        output.append(
+            {
+                "id": digest([link["kind"], link["statistic"], sources]),
+                "kind": link["kind"],
+                "sources": sources,
+                "other_candidates": others,
+            }
+        )
+    return output
 
 
 def _public_audit(candidate, report):
@@ -126,6 +195,7 @@ def _public_audit(candidate, report):
         "candidate_count": len(records),
         "suggestion_count": len(suggestions),
         "suggestions": selections,
+        "cross_passage": _public_cross(article, candidate, members),
     }
 
 

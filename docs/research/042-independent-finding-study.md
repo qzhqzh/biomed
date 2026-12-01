@@ -57,3 +57,44 @@ BIOMED_BLIND_READING_PRACTICE=0
 `scripts/compare_reading_times.py plan` 可以针对同一冻结样本和两位不同的具名研究者分配阅读顺序。每人各做 10 篇独立阅读和 10 篇辅助阅读，每篇两人方法相反；辅助入口带上原冻结候选批次。个人清单包含来源和入口，组织者另存分配。用 `report` 比较配对结果时，缺交、方式不符、无有效用时和演示练习分别列出。没有有效配对时，用时差保持为空。具体参数可用 `plan --help` 和 `report --help` 查看。
 
 [私有冻结清单](../../var/experiments/independent-reading-20261201-v1/study/organizer.json) · [隔离恢复回执](../../var/experiments/independent-reading-20261201-v1/delivery-recovery.json) · [计时分配及结果](../../var/experiments/independent-reading-20261201-v1/timing)
+
+## 双读者模拟回放
+
+在同一份冻结论文上，两个模拟账号各做 10 次原文登记、10 次辅助登记。辅助端从历史已交付、能投影到事实工作台的候选中读取引文。原文端按固定规则选取带数值的英文句子和表格单元格。模拟器使用内存 SQLite，经核读 API 提交，正式评估会排除所有练习记录。复现命令如下，输出文件须是新文件。
+
+```bash
+.venv/bin/python -m scripts.simulate_blind_readings \
+  --study /appdata/02_resource/apps/biomed/research/artifacts/independent-reading-20261201-v1/study \
+  --root /appdata/02_resource/apps/biomed/operations/knowledge-processing \
+  --output /tmp/blind-reading-simulation.json
+```
+
+本次 20 篇完成 40 份模拟登记，12 次辅助阅读可见历史候选，8 次为空。50 次段落引文与 26 次原表坐标通过原始版本核对，次数包含两位模拟读者可能使用的同一处来源。登记样本上的真人核读时差、独立发现数和语义召回率都待测。练习实例可以通过 `BIOMED_BLIND_READING_SIMULATION_REPORT` 指向模拟回执；网页只展示与当前冻结样本一致的汇总。逐篇回执、历史分层和原文仍留在组织者目录。
+
+实际核读方式分为独立阅读原文、工作台有候选、工作台无候选和核读前已接触模型结果。空工作台属于辅助阅读，也允许提交从原文补录的发现。既往只有暴露标记的记录继续按旧口径比较。两组有效用时才形成一个可比较的真人配对。
+
+## 同一批文献的后续对照
+
+表格回放从显式 P 值列生成组织者清单，按论文、表及可识别的模型或结局列分组，保留原始行列、脚注及同行统计量。冻结 20 篇形成 8 组，另一批 5 篇形成 1 组。核读前先确认研究目标和知识库接收范围。用 `python -m scripts.audit_table_opportunities --help` 查看复现选项。[组织者核读清单](../../var/experiments/independent-reading-20261201-v1/audit/table-review-queue-v1.md)
+
+预后与毒性补抽复用同一批 20 篇的 1,297 段，以及历史已交付的 250 条记录。首轮限定 35 段并覆盖全部 20 篇，固定输入、使用本地 9B、保留逐段断点。研究目录内的 `comparison.json` 报告已处理段数、待处理段数及模型测量；`scheduled-status.json` 记录有截止时间的资源等待和执行状态。可通过 `python -m scripts.run_prognostic_panel --help` 查看准备、执行与回放参数。结果确认前保持研究用途。[跨段复述对照与留出结果](finding-restatement-replay.md)
+
+作为独立于历史模型筛选的来源对照，`scripts/replay_quantitative_results.py` 只从标明 Results 或 Findings 的正文或摘要中挑选定量结果。每篇最多三个不同段落，尽量保留明确的阴性陈述。冻结 20 篇中有 13 篇共 37 句满足规则，其中 1 句与旧候选引用位置重叠，1 句所在段落已筛中但无重叠，35 句在旧筛查未选段落。8 篇历史零候选中有 6 篇共 17 句满足规则。统计用来回到原文核对旧任务口径，语义和入库价值须单独判断。[组织者逐句出处](../../var/experiments/independent-reading-20261201-v1/audit/quantitative-results-v1.json)
+
+## 核对旧筛选跳过的英文结果句
+
+在「文献事实」进入「宽松候选复核」，或打开 `/knowledge/result-review/?scope=zero` 查看历史零候选论文。专用权限为 `curation.change_resultreview`。阅读者可以在英文原段定位高亮句，分别记录同一句支持的多项陈述，并选择保留、搁置或排除。每个账号保有自己的修订历史。该流程用于补充宽松观察，既有模型审核和知识发布仍由原入口处理。
+
+`BIOMED_RESULT_REVIEW_DIR` 指向包含 `study/` 和 `audit/` 的私有组织者目录。可以从已交付的完整批次生成该目录。以下命令于宿主机项目根目录执行，输出必须是新目录。
+
+```sh
+DJANGO_DEBUG=1 .venv/bin/python -m scripts.freeze_result_review_queue \
+  --batch kp-20261130T233814-c2c78b4f \
+  --output /tmp/result-review-panel
+```
+
+按同一规则，原 20 篇中有 13 篇、35 句进入复核。另取四个与之无 PMID 重叠的完整批次，全数计入 20 篇。其中 9 篇出现 27 个合规则的结果句，2 句与原候选的证据重叠，15 句缺少旧筛选判定，最终有 4 篇、10 句进入复核。按全部论文计算，中位数为 0 句，平均为 0.5 句。真正晚于初始队列最新来源批次的 10 篇中，2 篇共 4 句入队。本次独立样本里只有 1 篇历史已完成的零候选论文，该篇入队 0 句。[完整批次回放](../../var/experiments/independent-reading-20261201-v1/audit/result-review-holdout-20261201-v1.json)
+
+在对应的数据库和队列配置下执行 `python manage.py export_result_review_examples --output /私有目录/examples.json`，可以为后续抽取导出正式保留陈述。每项陈述携带核读人、修订号及同一原句的字符坐标，并保留原文版本和权利信息。若不同账号对同一句的最新处置有分歧，则该句暂不进入参考例；相同处置下的不同陈述分别保留。导出时不会合并来自不同核读人的标签。加 `--practice` 则只导出练习记录。新计数的单位是陈述条目，发现等价性和人工金标准需要单独核定。
+
+同一复核员可从结果句列表打开「按原表核对」(`/knowledge/result-review/tables/`)。配置了匹配研究版本的表格报告时，此页展示当前样本的核读组、每行原始值与列头、脚注及 PMC 原表链接。整表页供回看证据，复核陈述和训练参考例通过结果句页面单独保存。

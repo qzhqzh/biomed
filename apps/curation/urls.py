@@ -15,6 +15,7 @@ from apps.curation.blind_reading import reading
 from apps.curation.drug_hierarchy import drug_tree
 from apps.curation.finding_audit_views import finding_audit
 from apps.curation.jats_table_views import version_tables
+from apps.curation.result_review import result_review
 
 urlpatterns = [
     path("knowledge-processing/", knowledge_processing_views.status),
@@ -27,6 +28,8 @@ urlpatterns = [
     path("entity-registry/rules/<uuid:pk>/review/", entity_registry_views.review_rule),
     path("knowledge/", knowledge_search.knowledge),
     path("knowledge/blind-reading/", reading),
+    path("knowledge/result-review/", result_review),
+    path("knowledge/result-review/<str:key>/", result_review),
     path("knowledge/facts/", literature_fact_views.facts),
     path("knowledge/facts/unprocessed/", knowledge_unprocessed_views.unprocessed_facts),
     path("knowledge/facts/<uuid:pk>/", literature_fact_views.facts),
