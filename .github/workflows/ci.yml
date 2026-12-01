@@ -29,9 +29,13 @@ jobs:
       - name: Literature review and delivery regression tests
         run: >-
           python -m unittest
+          scripts.test_audit_table_opportunities
           scripts.test_compare_reading_times
+          scripts.test_evaluate_result_review_holdout
           scripts.test_knowledge_delivery
           scripts.test_prognostic_observations
+          scripts.test_prognostic_panel
+          scripts.test_replay_quantitative_results
           scripts.test_recover_unclassified_fulltext
 
   oncology:

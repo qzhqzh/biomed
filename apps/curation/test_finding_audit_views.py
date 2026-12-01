@@ -76,3 +76,38 @@ class FindingAuditViewsTests(TestCase):
         self.report["articles"][0]["records"][0]["candidate_id"] = VID
         self.path.write_text(json.dumps(self.report))
         self.assertEqual(self.client.get(self.url).json(), {"status": "unavailable"})
+
+    def test_cross_passage_uses_current_version_text_and_rejects_stale_span(self):
+        from apps.curation.test_finding_audit import CrossPassageTests
+
+        second = "However, in group A, the pain score changed from 18 to 12 units."
+        source = CrossPassageTests.sources(TEXT, second)
+        (other,) = source["snapshot"]["documents"][0]["passages"][1:]
+        Passage.objects.create(
+            id=other["id"],
+            version_id=VID,
+            parser_version="test",
+            ordinal=other["ordinal"],
+            locator=other["locator"],
+            text=other["text"],
+        )
+        b = row("g2")
+        b["fact"]["conditions"] = ["subgroup"]
+        bundle = {"schema_version": SCHEMA, "source_run": "qa", "records": [row(), b]}
+        report = audit_bundle(bundle, source)
+        self.client.force_login(self.user)
+        self.path.write_text(json.dumps(report))
+        response = self.client.get(self.url).json()
+        (link,) = response["cross_passage"]
+        self.assertEqual(link["kind"], "repeated_wording")
+        self.assertEqual([s["current"] for s in link["sources"]], [True, False])
+        self.assertEqual(link["sources"][1]["quote"], second)
+        self.assertEqual(link["other_candidates"], [])
+        report["articles"][0]["cross_passage_suggestions"][0]["sources"][1][
+            "quote_sha256"
+        ] = "bad"
+        self.path.write_text(json.dumps(report))
+        self.assertEqual(self.client.get(self.url).json(), {"status": "unavailable"})
+        del report["articles"][0]["cross_passage_suggestions"]
+        self.path.write_text(json.dumps(report))
+        self.assertEqual(self.client.get(self.url).json()["cross_passage"], [])

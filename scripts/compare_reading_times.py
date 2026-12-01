@@ -114,7 +114,7 @@ def reader_sheet(plan, role):
         "",
         "按以下顺序，每篇只核读一次，记录实际核读秒数。全文组从英文原文和结果表独立提取；工作台组从候选和对应原文起步，同时补录漏项。每篇采用相同的完成标准。",
         "",
-        f"完成每篇后在[核读登记页]({plan['recording']}/knowledge/blind-reading/)选择对应 PMID，填写用时并如实记录是否看过模型候选。如果本来就看过、没有候选可读或实际阅读方式发生变化，按实际经历填写。",
+        f"完成每篇后在[核读登记页]({plan['recording']}/knowledge/blind-reading/)选择对应 PMID，填写用时和实际核读方式。工作台中没有候选时，选择“已用工作台，该篇没有候选”；核读前已经看过结果时，选“核读前已接触模型结果”。",
         "",
     ]
     for p in plan["assignments"]:
@@ -130,6 +130,18 @@ def reader_sheet(plan, role):
             )
         lines.append(f"{p['position']}. PMID {p['pmid']} · {links}")
     return "\n".join(lines) + "\n"
+
+
+def matches_assignment(row, mode):
+    method = row.get("reading_method")
+    seen = row["seen_model"]
+    if "reading_method" not in row:
+        return seen == (mode == ASSISTED)
+    if mode == INDEPENDENT:
+        return method == "full_text" and not seen
+    return (method == "workbench_empty" and not seen) or (
+        method == "workbench_candidates" and seen
+    )
 
 
 def compare(organizer, plan, readings):
@@ -185,7 +197,7 @@ def compare(organizer, plan, readings):
             else:
                 if r.get("practice") is True:
                     reasons.append("practice_submission")
-                if r["seen_model"] != (mode == ASSISTED):
+                if not matches_assignment(r, mode):
                     reasons.append("reported_exposure_disagrees_with_assignment")
                 if r["seconds"] is None:
                     reasons.append("missing_duration")

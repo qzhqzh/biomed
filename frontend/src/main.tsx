@@ -13,6 +13,7 @@ const loaders = {
   "workflows-root": () => import("./pages/WorkflowsApp"),
   "research-root": () => import("./pages/ResearchHistoryApp"),
   "knowledge-search-root": () => import("./pages/KnowledgeSearchApp"),
+  "result-review-root": () => import("./pages/ResultReviewApp"),
   "blind-reading-root": () => import("./pages/BlindReadingApp"),
   "knowledge-facts-root": () => import("./pages/KnowledgeFactsApp"),
   "knowledge-candidates-root": () => import("./pages/KnowledgeCandidatesApp"),

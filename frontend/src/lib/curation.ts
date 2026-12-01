@@ -128,7 +128,7 @@ export type ClinicalEvidence = {
     created_at: string;
   }[];
 };
-export type Session = { username: string | null; can_review: boolean };
+export type Session = { username: string | null; can_review: boolean; can_review_results?: boolean };
 export const STATES: Record<string, string> = {
   queued: "排队中",
   running: "执行中",

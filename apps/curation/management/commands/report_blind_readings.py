@@ -47,6 +47,14 @@ def trace(finding, inputs, predictions, records):
     return {"stage": stage, "screening": decision, "overlapping_candidate_ids": linked}
 
 
+def independent_outcome(outcome):
+    return (
+        not outcome["seen_model"]
+        and not outcome.get("practice")
+        and outcome.get("reading_method", "full_text") == "full_text"
+    )
+
+
 def summarize(root):
     pack = read_pack()
     if not pack:
@@ -76,13 +84,18 @@ def summarize(root):
             "pmid": row.pmid,
             "revision": row.revision,
             "seen_model": outcome["seen_model"],
+            **(
+                {"reading_method": outcome["reading_method"]}
+                if "reading_method" in outcome
+                else {}
+            ),
             "practice": bool(outcome.get("practice")),
             "seconds": outcome["seconds"],
             "explicit_zero": outcome["explicit_zero"],
             "findings": [],
         }
         readings.append(entry)
-        if outcome["seen_model"] or outcome.get("practice"):
+        if not independent_outcome(outcome):
             continue
         if outcome["findings"] and paper["batch"] not in cache:
             folder = root / "batches" / paper["batch"]
@@ -113,11 +126,7 @@ def summarize(root):
             observation = trace(f, inputs, predictions, per_paper)
             counts[observation["stage"]] += 1
             entry["findings"].append({**f, **observation})
-    independent = [
-        v
-        for v in latest.values()
-        if not v.outcome["seen_model"] and not v.outcome.get("practice")
-    ]
+    independent = [v for v in latest.values() if independent_outcome(v.outcome)]
     return {
         "study_id": catalog["study_id"],
         "assigned_papers": len(key),

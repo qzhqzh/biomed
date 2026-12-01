@@ -2,9 +2,12 @@ from django.urls import path
 from django.views.generic import TemplateView
 
 from apps.portal import views
+from apps.portal.result_review_tables import result_review_tables
 
 urlpatterns = [
     path("knowledge/search/", views.knowledge_search_page, name="knowledge-search"),
+    path("knowledge/result-review/tables/", result_review_tables, name="result-review-tables"),
+    path("knowledge/result-review/", TemplateView.as_view(template_name="portal/result_review.html"), name="result-review"),
     path("knowledge/blind-reading/", TemplateView.as_view(template_name="portal/blind_reading.html"), name="blind-reading"),
     path("knowledge/facts/", TemplateView.as_view(template_name="portal/knowledge_facts.html"), name="knowledge-facts"),
     path("knowledge/candidates/", views.knowledge_candidates_page, name="knowledge-candidates"),

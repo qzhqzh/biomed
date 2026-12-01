@@ -6,6 +6,11 @@ import uuid
 from collections import Counter, defaultdict
 
 from apps.curation.decision import digest as snapshot_digest
+from apps.curation.finding_restatements import (
+    OUTCOMES,
+    RULE_VERSION,
+    cross_passage_suggestions,
+)
 from apps.curation.knowledge_eligibility import assess_record
 from apps.curation.knowledge_storage import NAMESPACE, SCHEMA, digest
 from apps.curation.knowledge_target_readiness import target_readiness
@@ -240,6 +245,31 @@ def _source_rows(raw, passages):
     return rows
 
 
+def _cross_context(fact, identities, sources, result):
+    # Keep all structured qualifiers, including legacy/custom timepoints and
+    # secondary evidence. Entity references are assigned per extraction group.
+    context = {k: v for k, v in fact.items() if k not in {"evidence", "results"}}
+    ids = context.get("entity_ids")
+    if isinstance(ids, list) and all(isinstance(ref, str) for ref in ids):
+        context["entity_ids"] = sorted(identities.get(ref, ref) for ref in ids)
+    roles = context.get("entity_roles")
+    if isinstance(roles, dict):
+        context["entity_roles"] = sorted(
+            (identities.get(ref, ref), digest(values)) for ref, values in roles.items()
+        )
+    extra = {
+        k: v
+        for k, v in result.items()
+        if k not in {"group", "measure", "value", "passage"}
+    }
+    support = sorted(
+        (s["passage_id"], s["start"], s["end"])
+        for s in sources
+        if s["alias"] != result["passage"]
+    )
+    return digest([context, extra, support])
+
+
 def _make_record(source_run, article, raw, passages):
     if (
         str(uuid.UUID(raw["version_id"])) != article["version_id"]
@@ -294,9 +324,12 @@ def _make_record(source_run, article, raw, passages):
             if s["alias"] in result_aliases
         ],
     }
-    return record, _compare_key(
-        source_run, article, fact, cited
-    ) if projection else None
+    key = _compare_key(source_run, article, fact, cited) if projection else None
+    if key:
+        record["cross_passage_context_sha256"] = _cross_context(
+            fact, identities, cited, fact["results"][0]
+        )
+    return record, key
 
 
 def _suggestions(groups):
@@ -329,7 +362,7 @@ def _suggestions(groups):
     return sorted(outputs, key=lambda s: s["member_ids"])
 
 
-def _summary(records, suggestions):
+def _summary(records, suggestions, cross):
     return {
         "records": len(records),
         "tier_counts": dict(
@@ -337,6 +370,12 @@ def _summary(records, suggestions):
         ),
         "stage_counts": dict(sorted(Counter(r["stage"] for r in records).items())),
         "suggestion_groups": len(suggestions),
+        "cross_passage_counts": {
+            kind: sum(link["kind"] == kind for link in cross) for kind in OUTCOMES
+        },
+        "cross_passage_candidate_pairs": sum(
+            len(link["candidate_pairs"]) for link in cross
+        ),
         "suggested_records": sum(len(s["member_ids"]) for s in suggestions),
     }
 
@@ -396,26 +435,34 @@ def audit_bundle(bundle, snapshot, pmids=()):
             "source_sha256": versions[0]["sha256"],
         }
         groups = {}
+        anchors = []
         records = []
         for raw in sorted(papers[article["pmid"]], key=lambda r: r["group_id"]):
             record, key = _make_record(run, article, raw, passages)
             records.append(record)
             if key:
+                anchors.append((record, key))
                 groups.setdefault(digest(key), (key, []))[1].append(record)
         suggestions = _suggestions(groups)
+        cross = cross_passage_suggestions(passages, anchors, SENTENCE_BREAK)
         articles.append(
             {
                 **article,
                 "records": records,
                 "duplicate_suggestions": suggestions,
+                "cross_passage_suggestions": cross,
+                "original_study_quantitative_sentence_anchors": sum(
+                    r["scope"] == "original-study" for r, _ in anchors
+                ),
                 "coverage": "stored_candidates_only"
                 if records
                 else "no_rows_in_bundle",
-                "summary": _summary(records, suggestions),
+                "summary": _summary(records, suggestions, cross),
             }
         )
     return {
         "schema_version": VERSION,
+        "cross_passage_rule": RULE_VERSION,
         "source_run": run,
         "bundle_sha256": digest(bundle),
         "snapshot_sha256": snapshot["sha256"],
@@ -423,6 +470,7 @@ def audit_bundle(bundle, snapshot, pmids=()):
         "summary": _summary(
             [r for a in articles for r in a["records"]],
             [s for a in articles for s in a["duplicate_suggestions"]],
+            [s for a in articles for s in a["cross_passage_suggestions"]],
         ),
         "scope": "frozen_run_and_source_versions",
         "semantic_accuracy": None,

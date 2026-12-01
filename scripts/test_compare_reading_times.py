@@ -127,6 +127,18 @@ class PairedReadingTests(TestCase):
             sum(v["complete"] for v in res["coverage_by_stratum"].values()), 1
         )
 
+    def test_empty_workbench_pairs_and_known_prior_exposure(self):
+        source, plan = inputs()
+        assignment = plan["assignments"][0]
+        rows = [submission(plan, assignment, r) for r in ("reader_a", "reader_b")]
+        independent, assisted = sorted(rows, key=lambda r: r["seen_model"])
+        independent.update(reading_method="full_text", seconds=28)
+        assisted.update(reading_method="workbench_empty", seen_model=False, seconds=37)
+        report = {"study_id": plan["study_id"], "readings": rows}
+        self.assertEqual(compare(source, plan, report)["mean_difference_seconds"], -9)
+        assisted.update(reading_method="prior_exposure", seen_model=True)
+        self.assertEqual(compare(source, plan, report)["complete_pairs"], 0)
+
     def test_rejects_mixed_studies_edits_and_duplicate_revisions(self):
         source, plan = inputs()
         readings = {"study_id": source["study_id"], "readings": []}

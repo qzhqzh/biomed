@@ -771,5 +771,7 @@ def session(request):
             else None,
             "can_review": request.user.is_authenticated
             and request.user.has_perm("curation.change_evidence"),
+            **({"can_review_results": True} if getattr(settings, "RESULT_REVIEW_DIR", None)
+               and request.user.has_perm("curation.change_resultreview") else {}),
         }
     )

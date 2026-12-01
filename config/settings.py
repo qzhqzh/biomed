@@ -310,4 +310,6 @@ FILE_UPLOAD_HANDLERS = [
 
 # Optional frozen, local study. Only its bibliographic catalog is sent to the reader.
 BLIND_READING_DIR = os.environ.get("BIOMED_BLIND_READING_DIR")
+RESULT_REVIEW_DIR = os.environ.get("BIOMED_RESULT_REVIEW_DIR")
+BLIND_READING_SIMULATION_REPORT = os.environ.get("BIOMED_BLIND_READING_SIMULATION_REPORT")
 BLIND_READING_PRACTICE = env_bool("BIOMED_BLIND_READING_PRACTICE")

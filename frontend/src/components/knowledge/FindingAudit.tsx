@@ -17,10 +17,22 @@ type Suggestion = {
   measure: string; locator: string; start: number; end: number; quote: string;
   differences: string[]; members: Member[];
 };
+type SourceComparison = {
+  id: string;
+  kind: "repeated_wording" | "shared_estimate" | "interval_difference";
+  sources: { locator: string; start: number; end: number; quote: string; current: boolean }[];
+  other_candidates: { id: string; group_id: string }[];
+};
+const COMPARISON = {
+  repeated_wording: "两处原文措辞一致",
+  shared_estimate: "两处报告相同的点估计和置信区间",
+  interval_difference: "点估计相同，置信区间端点有差异",
+};
+
 type Report =
   | { status: "unavailable" | "not_generated" }
   | { status: "available"; stage_label: string; reason: string | null; reason_codes: string[];
-      candidate_count: number; suggestion_count: number; suggestions: Suggestion[] };
+      candidate_count: number; suggestion_count: number; suggestions: Suggestion[]; cross_passage?: SourceComparison[] };
 
 function display(value: unknown): string {
   if (typeof value === "string" || typeof value === "number") return String(value);
@@ -45,7 +57,7 @@ export function FindingAudit({ id, onSelect }: { id: string; onSelect: (id: stri
           <summary className="cursor-pointer text-muted-foreground">查看原始分流原因</summary>
           <ul className="mt-2 list-inside list-disc break-all text-xs">{report.reason_codes.map(reason => <li key={reason}>{reason}</li>)}</ul>
         </details>}
-        <p>本批次该文献有 {report.candidate_count} 条候选，检出 {report.suggestion_count} 组疑似重复。</p>
+        <p>本批次该文献有 {report.candidate_count} 条候选，同句比对检出 {report.suggestion_count} 组疑似重复。</p>
         {!report.suggestions.length && <p className="text-muted-foreground">当前候选未命中同一句、同一终点与数值的比对条件。</p>}
         {report.suggestions.map(group => <div key={group.locator + group.start} className="flex min-w-0 flex-col gap-2">
           <p>共同终点　<span lang="en">{group.measure}</span></p>
@@ -62,6 +74,19 @@ export function FindingAudit({ id, onSelect }: { id: string; onSelect: (id: stri
           </li>)}</ul>
           <p className="text-muted-foreground">候选与各自出处分别保留，是否为同一发现由核读人判断。</p>
         </div>)}
+        {report.cross_passage?.map(link => <section
+          key={link.id}
+          className="flex flex-col gap-2 border-t pt-3">
+          <h4 className="font-medium">{COMPARISON[link.kind]}</h4>
+          {link.sources.map(source => <figure key={source.locator + source.start}>
+            <figcaption className="text-xs text-muted-foreground">{source.current ? "本候选出处" : "篇内对照出处"} · {source.locator} · 字符 [{source.start}, {source.end})</figcaption>
+            <blockquote lang="en" className="mt-1 whitespace-pre-wrap break-words border-l-2 border-primary/40 pl-3">{source.quote}</blockquote>
+          </figure>)}
+          {link.kind !== "repeated_wording" && <p className="text-muted-foreground">请对照研究人群、比较对象、终点和时间，再判断两处统计量的关系。</p>}
+          {link.other_candidates.map(other => <Button key={other.id} variant="link" size="sm" className="h-auto self-start p-0" onClick={() => onSelect(other.id)}>
+            {other.group_id} · 核对另一段的候选
+          </Button>)}
+        </section>)}
       </>}
     </div>}
   </details>;

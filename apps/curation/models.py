@@ -422,3 +422,4 @@ class CollectionFetch(models.Model):
         ]
 
 from apps.curation.blind_reading_models import BlindReading as BlindReading  # noqa: E402
+from apps.curation.result_review_models import ResultReview as ResultReview  # noqa: E402

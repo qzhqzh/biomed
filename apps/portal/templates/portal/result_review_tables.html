@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>整表核读 · biomed</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.55 system-ui,sans-serif; }
+    body { margin: 0; }
+    main { max-width: 70rem; margin: auto; padding: 1.5rem clamp(1rem, 4vw, 3.5rem) 4rem; }
+    h1 { margin: .6rem 0 .25rem; font-size: clamp(1.6rem, 4vw, 2.2rem); }
+    a { color: LinkText; }
+    details { border-top: 1px solid GrayText; padding: .85rem 0; }
+    details:last-child { border-bottom: 1px solid GrayText; }
+    summary { cursor: pointer; font-weight: 650; }
+    small { display: block; opacity: .8; font-weight: 400; }
+    .cells { overflow-x: auto; margin: .5rem 0 1.25rem; }
+    table { border-collapse: collapse; min-width: 36rem; width: 100%; font-size: .94rem; }
+    th, td { text-align: start; vertical-align: top; border-bottom: 1px solid GrayText; padding: .55rem; }
+    td > div + div { margin-top: .4rem; }
+    code { font-size: .78rem; white-space: nowrap; }
+  </style>
+</head>
+<body>
+<main>
+  <nav><a href="{% url 'result-review' %}">返回宽松候选复核</a></nav>
+  <h1>整表核读</h1>
+  {% if configured %}
+    <p>{{ paper_count }} 篇冻结论文，{{ group_count }} 个核读组。展开原表，结合行名、列头、参考组和脚注核对结果。</p>
+    {% for group in groups %}
+    <details>
+      <summary>PMID {{ group.paper.pmid }} · {{ group.table.label|default:group.table.locator }}{% for header in group.parent_headers %} · {{ header.text }}{% endfor %}
+        <small>优先级 {{ group.priority }} · {{ group.reason }} · {{ group.cells|length }} 处 P 值，其中 {{ group.missing }} 处在冻结段落未见同一数值</small>
+      </summary>
+      <p lang="en"><strong>{{ group.paper.title }}</strong><br>{{ group.table.caption }}</p>
+      {% if group.url %}<p><a href="{{ group.url }}" target="_blank" rel="noopener noreferrer">打开出版原表 ↗</a> · <code>{{ group.table.locator }}</code></p>{% endif %}
+      <div class="cells" tabindex="0" role="region" aria-label="{{ group.table.label }} 原表行列">
+        <table>
+          <thead><tr><th scope="col">原表行及行名</th><th scope="col">P 值列及原值</th><th scope="col">同行其他列及原值</th></tr></thead>
+          <tbody>
+          {% for row in group.rows %}
+            <tr>
+              <th scope="row">{{ row.label.text }}<small><code>{{ row.label.locator }}</code></small></th>
+              <td>{% for field in row.cells %}<div>{% for header in field.column_headers %}{{ header.text }}{% if not forloop.last %} / {% endif %}{% endfor %} = <strong>{{ field.cell.text }}</strong>
+                <small><code>{{ field.cell.locator }}</code>{% if not field.magnitude_in_frozen_passages %} · 正文数值未见{% endif %}</small></div>{% endfor %}</td>
+              <td>{% for field in row.neighbors %}<div>{% for header in field.column_headers %}{{ header.text }}{% if not forloop.last %} / {% endif %}{% endfor %} = {{ field.cell.text }}
+                <small><code>{{ field.cell.locator }}</code></small></div>{% empty %}—{% endfor %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if group.table.footnotes %}<p><strong>原表脚注</strong></p><ul lang="en">{% for note in group.table.footnotes %}{% if note.text %}<li>{{ note.text }}</li>{% endif %}{% endfor %}</ul>{% endif %}
+    </details>
+    {% empty %}<p>当前样本没有符合规则的表格线索。</p>{% endfor %}
+  {% else %}<p>当前论文集尚未配置整表核读清单。</p>{% endif %}
+</main>
+</body>
+</html>

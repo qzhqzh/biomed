@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AppShell } from "@/layouts/AppShell";
-import { useCuration } from "@/lib/curation";
+import { useCuration, type Session } from "@/lib/curation";
 import { knowledgeLabel } from "@/lib/knowledge-candidates";
 import { REVIEW_STATES, tierLabel, type FactList, type IncompletePapers, type LiteratureFact } from "@/lib/knowledge-facts";
 import { navigate } from "@/lib/navigation";
@@ -111,6 +111,7 @@ export default function KnowledgeFactsApp() {
   if (state) query.set("review_status", state);
   const list = useCuration<FactList>(tab === "unprocessed" ? null : `knowledge/facts/?${query}`);
   const data = list.data;
+  const session = useCuration<Session>("session/");
   const runs = Array.from(new Set([...(run ? [run] : []), ...(data?.runs || []), ...(data?.source_run ? [data.source_run] : [])]));
 
   function openFact(id: string | null) {
@@ -126,7 +127,10 @@ export default function KnowledgeFactsApp() {
     move({ pmid: input.trim(), source_run: runInput, review_status: stateInput, page: "" });
   }
 
-  return <AppShell title="文献事实" description="按论文核读原文支持的事实，查看其中已通过下游离线适配的知识。" actions={<Button asChild variant="outline"><a href="/knowledge/blind-reading/">文献独立核读</a></Button>}>
+  return <AppShell title="文献事实" description="按论文核读原文支持的事实，查看其中已通过下游离线适配的知识。" actions={<div className="flex flex-wrap gap-2">
+    <Button asChild variant="outline"><a href="/knowledge/blind-reading/">文献独立核读</a></Button>
+    {session.data?.can_review_results === true && <Button asChild variant="outline"><a href={pmid ? `/knowledge/result-review/?pmid=${encodeURIComponent(pmid)}` : "/knowledge/result-review/"}>宽松候选复核</a></Button>}
+  </div>}>
     <Tabs value={tab} onValueChange={(value) => move({ view: value === "unprocessed" ? value : "", tier: value === "strict" ? value : "", page: "" })} className="gap-4">
       <TabsList aria-label="知识层级与提取进度">
         <TabsTrigger value="broad">一级 · 文献事实</TabsTrigger>

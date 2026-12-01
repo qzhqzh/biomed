@@ -36,7 +36,9 @@ function readSelection(container: HTMLElement | null, text: string): Excerpt | n
   return { start, end: start + Array.from(quote).length, quote };
 }
 
-function highlightedText(text: string, active: Annotation[], selected: Excerpt | null, candidate: Excerpt | null) {
+export function HighlightedPassage({ text, active = [], selected = null, candidate = null }: {
+  text: string; active?: Annotation[]; selected?: Excerpt | null; candidate?: Excerpt | null;
+}) {
   const chars = Array.from(text);
   const saved = active.filter(item => item.start != null && item.end != null);
   const cuts = new Set([0, chars.length]);
@@ -79,7 +81,7 @@ export function AnnotationSource({ text, locator, annotations, selected, candida
     <h3 className="font-medium">英文原段</h3><p className="break-all text-xs text-muted-foreground">{locator}</p>
     <blockquote ref={sourceRef} lang="en" onPointerUp={useSelection} onKeyUp={useSelection}
       className="whitespace-pre-wrap break-words border-l-2 border-primary/40 pl-3 text-sm/relaxed">
-      {highlightedText(text, annotations, selected, candidate)}
+      <HighlightedPassage text={text} active={annotations} selected={selected} candidate={candidate} />
     </blockquote>
     {candidate && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>候选引文 · 字符 {candidate.start}–{candidate.end}</span>
